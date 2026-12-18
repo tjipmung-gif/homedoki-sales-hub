@@ -1340,13 +1340,23 @@
           <div id="incoming-timeline-chips" class="flex flex-wrap gap-1.5"></div>
         </div>
 
-        <!-- ESTIMASI CBM & NILAI BARANG READY (SBY vs MKS) -->
-        <div id="stock-ready-summary-bar" class="hidden card-panel px-4 py-2.5 bg-emerald-50/50 border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span class="font-bold text-emerald-900">📊 Ringkasan Pengambilan Ready:</span>
-          <div class="flex flex-wrap items-center gap-3 font-extrabold">
-            <span class="text-amber-800">📦 Volume: <span id="stock-ready-cbm">0.00 m³</span></span>
-            <span id="stock-val-sby-wrap" class="text-blue-800">🏭 SBY: <span id="stock-ready-val-sby">Rp 0</span></span>
-            <span id="stock-val-mks-wrap" class="text-emerald-800">🏭 MKS: <span id="stock-ready-val-mks">Rp 0</span></span>
+        <!-- ESTIMASI CBM & NILAI BARANG READY (SBY vs MKS) + PERBANDINGAN PO PENUH -->
+        <div id="stock-ready-summary-bar" class="hidden card-panel px-4 py-2.5 bg-slate-50 border-slate-200 space-y-1.5 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-bold text-slate-800">📊 Ringkasan Pengambilan Ready:</span>
+            <div class="flex flex-wrap items-center gap-3 font-extrabold">
+              <span class="text-slate-700">📦 Volume: <span id="stock-ready-cbm">0.00 m³</span></span>
+              <span id="stock-val-sby-wrap" class="text-slate-800">🏭 SBY: <span id="stock-ready-val-sby">Rp 0</span></span>
+              <span id="stock-val-mks-wrap" class="text-slate-800">🏭 MKS: <span id="stock-ready-val-mks">Rp 0</span></span>
+            </div>
+          </div>
+          <div id="stock-po-compare-row" class="hidden pt-1.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span class="text-slate-500 font-semibold">Perbandingan Nominal (<span id="stock-po-compare-tier">MKS</span>):</span>
+            <div class="flex flex-wrap items-center gap-3 font-bold">
+              <span class="text-slate-700">Sesuai PO: <span id="stock-po-full-val" class="text-slate-900">Rp 0</span></span>
+              <span class="text-slate-700">Sesuai Stok: <span id="stock-po-ready-val" class="text-emerald-700">Rp 0</span></span>
+              <span id="stock-po-gap-wrap" class="text-slate-500">Selisih: <span id="stock-po-gap-val">Rp 0</span></span>
+            </div>
           </div>
         </div>
 
@@ -7861,8 +7871,41 @@ function doPost(e) {
 
       const sbyWrap = document.getElementById('stock-val-sby-wrap');
       const mksWrap = document.getElementById('stock-val-mks-wrap');
-      if (sbyWrap) sbyWrap.className = selectedTier === 'sby' ? 'text-blue-900 bg-blue-100 px-2 py-0.5 rounded border border-blue-300' : 'text-blue-700 opacity-75';
-      if (mksWrap) mksWrap.className = selectedTier === 'mks' ? 'text-emerald-900 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300' : 'text-emerald-700 opacity-75';
+      if (sbyWrap) sbyWrap.className = selectedTier === 'sby' ? 'text-slate-900 bg-slate-200 px-2 py-0.5 rounded border border-slate-400' : 'text-slate-500';
+      if (mksWrap) mksWrap.className = selectedTier === 'mks' ? 'text-slate-900 bg-slate-200 px-2 py-0.5 rounded border border-slate-400' : 'text-slate-500';
+
+      const cmpRow = document.getElementById('stock-po-compare-row');
+      if (cmpRow) {
+        if (hasMyOrder) {
+          let fullVal = 0, fullPcs = 0, adjVal = 0, adjPcs = 0;
+          (filteredList || []).forEach(it => {
+            const ordQty = Number(it.qtyOrder) || 0;
+            if (ordQty <= 0) return;
+            const avQty = Math.max(0, getAvailAfterSafety(it).availTotal);
+            const takeQty = Math.min(ordQty, avQty);
+            const unitP = getPoItemDataForSku(it.sku, selectedTier)?.price || 0;
+            fullVal += unitP * ordQty;
+            fullPcs += ordQty;
+            adjVal += unitP * takeQty;
+            adjPcs += takeQty;
+          });
+          const gapVal = Math.max(0, fullVal - adjVal);
+          const gapPcs = Math.max(0, fullPcs - adjPcs);
+          cmpRow.classList.remove('hidden');
+          const tierEl = document.getElementById('stock-po-compare-tier');
+          if (tierEl) tierEl.textContent = selectedTier === 'mks' ? 'MKS' : 'SBY';
+          const fvEl = document.getElementById('stock-po-full-val');
+          if (fvEl) fvEl.textContent = `Rp ${fullVal.toLocaleString('id-ID')} (${fullPcs} pcs)`;
+          const rvEl = document.getElementById('stock-po-ready-val');
+          if (rvEl) rvEl.textContent = `Rp ${adjVal.toLocaleString('id-ID')} (${adjPcs} pcs)`;
+          const gwEl = document.getElementById('stock-po-gap-wrap');
+          const gvEl = document.getElementById('stock-po-gap-val');
+          if (gvEl) gvEl.textContent = `Rp ${gapVal.toLocaleString('id-ID')} (${gapPcs} pcs)`;
+          if (gwEl) gwEl.classList.toggle('hidden', gapVal <= 0 && gapPcs <= 0);
+        } else {
+          cmpRow.classList.add('hidden');
+        }
+      }
     }
 
     function copyShortageToWa() {
@@ -7919,16 +7962,92 @@ function doPost(e) {
         switchTab('cbm');
         showToast(`${readyItems.length} item Ready dikirim ke CBM & Order!`);
       } else {
-        if (custName) document.getElementById('po-customer-input').value = custName;
-        const tier = document.getElementById('po-price-tier').value;
-        poItems = readyItems.map(x => {
-          const data = getPoItemDataForSku(x.sku, tier);
-          return { sku: x.sku, qty: x.qty, unitPrice: data.price || 0, image: data.image || '' };
-        });
-        savePoItems();
-        switchTab('po');
-        showToast(`${readyItems.length} item Ready dikirim ke PO Manual!`);
+        if (hasMyOrder) {
+          openReadyToPoChoiceModal();
+        } else {
+          executeReadyToPoMode('adjusted');
+        }
       }
+    }
+
+    function openReadyToPoChoiceModal() {
+      const records = getFilteredIncomingData();
+      const tier = document.getElementById('stock-price-tier-filter')?.value || document.getElementById('po-price-tier')?.value || 'sby';
+      let adjSku = 0, adjPcs = 0, adjVal = 0;
+      let fullSku = 0, fullPcs = 0, fullVal = 0;
+
+      records.forEach(it => {
+        const ordQty = Number(it.qtyOrder) || 0;
+        if (ordQty <= 0) return;
+        const avQty = Math.max(0, getAvailAfterSafety(it).availTotal);
+        const takeQty = Math.min(ordQty, avQty);
+        const unitP = getPoItemDataForSku(it.sku, tier)?.price || 0;
+        fullSku++;
+        fullPcs += ordQty;
+        fullVal += unitP * ordQty;
+        if (takeQty > 0) {
+          adjSku++;
+          adjPcs += takeQty;
+          adjVal += unitP * takeQty;
+        }
+      });
+
+      const aVal = document.getElementById('r2po-adj-val');
+      const aMeta = document.getElementById('r2po-adj-meta');
+      const fVal = document.getElementById('r2po-full-val');
+      const fMeta = document.getElementById('r2po-full-meta');
+      if (aVal) aVal.textContent = `Rp ${adjVal.toLocaleString('id-ID')}`;
+      if (aMeta) aMeta.textContent = `${adjSku} SKU • ${adjPcs} pcs (qty otomatis disesuaikan stok tersedia)`;
+      if (fVal) fVal.textContent = `Rp ${fullVal.toLocaleString('id-ID')}`;
+      if (fMeta) fMeta.textContent = `${fullSku} SKU • ${fullPcs} pcs (seluruh item & qty penuh sesuai PO)`;
+      document.getElementById('ready-to-po-choice-modal').classList.remove('hidden');
+    }
+
+    function closeReadyToPoChoiceModal() {
+      document.getElementById('ready-to-po-choice-modal').classList.add('hidden');
+    }
+
+    function executeReadyToPoMode(mode) {
+      closeReadyToPoChoiceModal();
+      const records = getFilteredIncomingData();
+      const hasMyOrder = Object.keys(myOrderedSkus).length > 0;
+      const tier = document.getElementById('stock-price-tier-filter')?.value || document.getElementById('po-price-tier')?.value || 'sby';
+      const poTierEl = document.getElementById('po-price-tier');
+      if (poTierEl) poTierEl.value = tier;
+
+      const selectedItems = records
+        .map(it => {
+          const ordQty = Number(it.qtyOrder) || 0;
+          const avQty = Math.max(0, getAvailAfterSafety(it).availTotal);
+          if (mode === 'full') {
+            return { sku: it.sku, qty: hasMyOrder ? ordQty : (avQty > 0 ? 1 : 0) };
+          }
+          const takeQty = hasMyOrder ? Math.min(ordQty, avQty) : (avQty > 0 ? 1 : 0);
+          return { sku: it.sku, qty: takeQty };
+        })
+        .filter(x => x.qty > 0);
+
+      if (selectedItems.length === 0) {
+        alert(mode === 'adjusted' ? 'Tidak ada item dengan stok tersedia > 0.' : 'Tidak ada item order untuk dikirim ke PO.');
+        return;
+      }
+
+      const custName = document.getElementById('incoming-customer-name')?.value.trim() || '';
+      if (custName) {
+        document.getElementById('po-customer-input').value = custName;
+        if (typeof syncCustomerAndSoFields === 'function') syncCustomerAndSoFields('po');
+      }
+      poItems = selectedItems.map(x => {
+        const data = getPoItemDataForSku(x.sku, tier);
+        return { sku: x.sku, qty: x.qty, unitPrice: data.price || 0, image: data.image || '' };
+      });
+      savePoItems();
+      try { renderPoTable(); } catch (e) {}
+      switchTab('po');
+      showToast(mode === 'adjusted'
+        ? `✅ ${selectedItems.length} SKU (sesuai stok tersedia) dikirim ke Manual PO!`
+        : `✅ ${selectedItems.length} SKU (sesuai PO penuh) dikirim ke Manual PO!`
+      );
     }
 
     function renderIncomingTable() {
@@ -7963,6 +8082,15 @@ function doPost(e) {
       const effectiveLimit = isSearching ? filtered.length : stockRenderLimit;
       const visibleRows = filtered.slice(0, effectiveLimit);
       let rowsHtml = visibleRows.map((item, idx) => {
+        const incByWh = { mks: 0, sby: 0, jkt: 0 };
+        (Array.isArray(item.incoming) ? item.incoming : []).forEach(inc => {
+          const dUp = String(inc.date || '').toUpperCase();
+          const q = Number(inc.qty) || 0;
+          if (q <= 0) return;
+          if (dUp.includes('MKS') || dUp.includes('MAKASSAR')) incByWh.mks += q;
+          else if (dUp.includes('SBY') || dUp.includes('SURABAYA')) incByWh.sby += q;
+          else if (dUp.includes('JKT') || dUp.includes('JAKARTA')) incByWh.jkt += q;
+        });
         const itemTotalOtW = item.totalIncoming;
         const isMyOrdered = item.qtyOrder !== null;
         const orderedQty = isMyOrdered ? item.qtyOrder : 0;
@@ -7998,9 +8126,9 @@ function doPost(e) {
             <td class="py-2.5 px-2 text-center font-bold whitespace-nowrap">
               ${isMyOrdered ? `<span class="px-2 py-0.5 bg-orange-100 border border-orange-300 text-orange-900 rounded text-xs">${orderedQty}</span>` : '<span class="text-slate-300">-</span>'}
             </td>
-            <td class="py-2.5 px-2 text-center font-bold ${item.mks > 0 ? 'text-emerald-700 bg-emerald-50/40' : 'text-slate-300'}">${item.mks.toLocaleString('id-ID')}</td>
-            <td class="py-2.5 px-2 text-center font-bold ${item.sby > 0 ? 'text-blue-700 bg-blue-50/40' : 'text-slate-300'}">${item.sby.toLocaleString('id-ID')}</td>
-            <td class="py-2.5 px-2 text-center font-bold ${item.jkt > 0 ? 'text-indigo-700 bg-indigo-50/40' : 'text-slate-300'}">${item.jkt.toLocaleString('id-ID')}</td>
+            <td class="py-2.5 px-2 text-center font-bold whitespace-nowrap ${item.mks > 0 || incByWh.mks > 0 ? 'text-emerald-700 bg-emerald-50/40' : 'text-slate-300'}">${item.mks.toLocaleString('id-ID')}${incByWh.mks > 0 ? `<span class="ml-0.5 text-[10px] font-extrabold text-amber-700">(+${incByWh.mks.toLocaleString('id-ID')})</span>` : ''}</td>
+            <td class="py-2.5 px-2 text-center font-bold whitespace-nowrap ${item.sby > 0 || incByWh.sby > 0 ? 'text-blue-700 bg-blue-50/40' : 'text-slate-300'}">${item.sby.toLocaleString('id-ID')}${incByWh.sby > 0 ? `<span class="ml-0.5 text-[10px] font-extrabold text-amber-700">(+${incByWh.sby.toLocaleString('id-ID')})</span>` : ''}</td>
+            <td class="py-2.5 px-2 text-center font-bold whitespace-nowrap ${item.jkt > 0 || incByWh.jkt > 0 ? 'text-indigo-700 bg-indigo-50/40' : 'text-slate-300'}">${item.jkt.toLocaleString('id-ID')}${incByWh.jkt > 0 ? `<span class="ml-0.5 text-[10px] font-extrabold text-amber-700">(+${incByWh.jkt.toLocaleString('id-ID')})</span>` : ''}</td>
             <td class="py-2.5 px-2 text-center font-extrabold text-slate-900">${item.totalReady.toLocaleString('id-ID')}</td>
             <td class="py-2.5 px-2 text-center whitespace-nowrap">${statusPill}</td>
             <td class="py-2.5 px-2 text-center font-bold text-cyan-700">${itemTotalOtW > 0 ? '+' + itemTotalOtW.toLocaleString('id-ID') : '-'}</td>
@@ -9470,5 +9598,36 @@ function doPost(e) {
 
     window.addEventListener('DOMContentLoaded', initApp);
   </script>
+  <!-- MODAL PILIHAN KIRIM KE PO: SESUAI STOK VS SESUAI PO PENUH -->
+  <div id="ready-to-po-choice-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 shadow-xl space-y-4">
+      <div class="flex items-start justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="font-extrabold text-slate-900 text-sm">📄 Jadikan Purchase Order</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">Pilih nominal &amp; qty yang ingin dikirim ke tab <b>Manual PO</b>:</p>
+        </div>
+        <button type="button" onclick="closeReadyToPoChoiceModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm cursor-pointer">✕</button>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <button type="button" onclick="executeReadyToPoMode('adjusted')" class="w-full text-left p-3.5 rounded-xl border border-slate-300 hover:border-slate-500 bg-white hover:bg-slate-50 transition cursor-pointer space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-extrabold text-slate-900">1. Sesuai Stok Tersedia</span>
+            <span id="r2po-adj-val" class="font-extrabold text-slate-900">Rp 0</span>
+          </div>
+          <p id="r2po-adj-meta" class="text-[11px] text-slate-500">0 SKU • 0 pcs (qty dibatasi stok ready)</p>
+        </button>
+        <button type="button" onclick="executeReadyToPoMode('full')" class="w-full text-left p-3.5 rounded-xl border border-slate-300 hover:border-slate-500 bg-white hover:bg-slate-50 transition cursor-pointer space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-extrabold text-slate-900">2. Sesuai PO Penuh</span>
+            <span id="r2po-full-val" class="font-extrabold text-slate-900">Rp 0</span>
+          </div>
+          <p id="r2po-full-meta" class="text-[11px] text-slate-500">0 SKU • 0 pcs (qty penuh sesuai order)</p>
+        </button>
+      </div>
+      <div class="flex justify-end pt-1">
+        <button type="button" onclick="closeReadyToPoChoiceModal()" class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
