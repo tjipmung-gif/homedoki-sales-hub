@@ -519,11 +519,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
             <h1 class="font-extrabold text-[#2c3034] text-sm sm:text-base leading-none tracking-tight whitespace-nowrap truncate">
               Homedoki <span class="text-[#FF6B00]">Sales Hub</span>
             </h1>
-            <span class="hidden sm:inline-flex shrink-0">
-              <button type="button" onclick="forcePushLocalToCloud()" title="Klik untuk paksa upload semua data perangkat ini (CRM, Arsip PO, Order) ke Cloud" id="cloud-sync-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0">
-                ⏳ Connecting...
-              </button>
-            </span>
+
           </div>
           <div class="flex items-center gap-1.5 mt-0.5 leading-none">
             <span id="active-tab-pill" onclick="toggleNavDrawer()" title="Klik untuk ganti menu" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[#FF6B00] text-[10px] font-bold cursor-pointer hover:bg-orange-100 transition whitespace-nowrap leading-none">📊 CRM</span>
@@ -2181,7 +2177,12 @@ html, body { max-width: 100%; overflow-x: hidden; }
       </button>
 
       <div class="pt-2.5 mt-2.5 border-t border-slate-200 space-y-2">
-        <div class="px-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Data &amp; GSheet Hub</div>
+        <div class="px-1.5 flex items-center justify-between gap-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Data &amp; GSheet Hub</span>
+          <button type="button" onclick="forcePushLocalToCloud()" title="Click to force upload local data to Cloud" id="cloud-sync-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0 cursor-pointer">
+            ⏳ Connecting...
+          </button>
+        </div>
 
         <!-- 1 WINDOW TERPADU: SEMUA UPLOAD + 1 TOMBOL PUSH ALL + 1 TOMBOL SYNC ALL -->
         <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -2429,7 +2430,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
         mainRef.onSnapshot((docSnap) => {
           isCloudReady = true;
           hasReceivedInitialCloudSnapshot = true;
-          updateCloudBadge('connected', '☁️ Cloud Sync Aktif');
+          updateCloudBadge('connected', '☁️ Cloud Sync Active');
 
           if (docSnap.exists) {
             const data = docSnap.data();
@@ -2616,7 +2617,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
         else mainPayload[k] = payloadObj[k];
       });
 
-      updateCloudBadge('syncing', '🔄 Menyimpan...');
+      updateCloudBadge('syncing', '🔄 Saving...');
       const ts = new Date().toISOString();
       const tasks = [];
 
@@ -2688,7 +2689,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
       return Promise.allSettled(tasks).then((results) => {
         const errors = results.filter(r => r.status === 'rejected').map(r => r.reason && r.reason.message ? r.reason.message : String(r.reason));
         if (errors.length === 0) {
-          updateCloudBadge('connected', '☁️ Cloud Sync Aktif');
+          updateCloudBadge('connected', '☁️ Cloud Sync Active');
           return { ok: true, errors: [] };
         }
         if (errors.length < results.length) {
@@ -2707,7 +2708,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
         const cleanPayload = JSON.parse(JSON.stringify({ pricelist: pricelistObj, updatedAt: new Date().toISOString() }));
         db.collection('homedoki_sales_hub').doc(CLOUD_DOC_ID + '_pricelist')
           .set(cleanPayload, { merge: true })
-          .then(() => updateCloudBadge('connected', '☁️ Cloud Sync Aktif'))
+          .then(() => updateCloudBadge('connected', '☁️ Cloud Sync Active'))
           .catch((err) => {
             console.error('Pricelist Cloud Error:', err);
             updateCloudBadge('offline', '⚠️ Tersimpan Lokal');
@@ -5381,7 +5382,7 @@ function doPost(e) {
           const custObj = customers.find(c => String(c.code || '').toUpperCase() === baseKey || String(c.code || '').toUpperCase() === rawKey);
           const reg = custObj ? custObj.region : detectRegion(baseKey, '');
           if (selectedRegion !== 'all' && reg !== selectedRegion) return;
-          if (rawKey.includes('(') && salesHistoryMap[baseKey]) return;
+          /* include parenthesized sub-accounts (e.g. K-HLF offline/online) */
           if (selectedSalesChartCustomer !== 'all' && rawKey !== selectedSalesChartCustomer) return;
           if (seenCodes.has(rawKey)) return;
           seenCodes.add(rawKey);
@@ -5950,7 +5951,7 @@ function doPost(e) {
       const entries = [];
       Object.keys(salesHistoryMap || {}).forEach(rawKey => {
         const baseKey = rawKey.replace(/\(.*?\)/g, '').trim();
-        if (rawKey.includes('(') && salesHistoryMap[baseKey]) return;
+        /* include parenthesized sub-accounts (e.g. K-HLF offline/online) */
         const custObj = customers.find(c => String(c.code || '').toUpperCase() === baseKey || String(c.code || '').toUpperCase() === rawKey);
         const reg = custObj ? custObj.region : detectRegion(baseKey, '');
         if (selectedRegion !== 'all' && reg !== selectedRegion) return;
@@ -11260,7 +11261,7 @@ Isi lama tab "Stock" akan diganti dengan data terbaru ini.`)) return;
         const custObj = (Array.isArray(customers) ? customers : []).find(c => String(c.code || '').toUpperCase() === baseKey || String(c.code || '').toUpperCase() === rawKey);
         const reg = custObj ? custObj.region : detectRegion(baseKey, '');
         if (regFilter !== 'all' && reg !== regFilter) return;
-        if (rawKey.includes('(') && salesHistoryMap[baseKey]) return;
+        /* include parenthesized sub-accounts (e.g. K-HLF offline/online) */
         if (seenCodes.has(rawKey)) return;
         seenCodes.add(rawKey);
         const yearsObj = (salesHistoryMap[rawKey] && salesHistoryMap[rawKey].years) || {};
