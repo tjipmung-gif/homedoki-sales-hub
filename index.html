@@ -3171,23 +3171,63 @@
 
     function copyPoSummaryToWa() {
       if (poItems.length === 0) { alert('Daftar PO masih kosong.'); return; }
-      const dateVal = formatPoDateDisplay(document.getElementById('po-date-input').value);
+      const poDateRaw = document.getElementById('po-date-input').value;
+      const delivDateRaw = (document.getElementById('po-delivery-date')?.value || '').trim();
+      const dateVal = formatPoDateDisplay(poDateRaw);
       const custVal = document.getElementById('po-customer-input').value.trim() || '-';
       const erpVal = document.getElementById('po-erp-input').value.trim() || '-';
+      const payStatus = document.getElementById('po-payment-status')?.value || 'Paid';
+      const payMethod = document.getElementById('po-payment-method')?.value || 'cash';
+      const topDays = Math.max(1, parseInt(document.getElementById('po-top-days')?.value || '30', 10) || 30);
+      const isTop = (payStatus === 'TOP') || String(payMethod).toUpperCase().includes('TOP');
+      const isHalfTop = String(payMethod).toUpperCase().includes('50%TOP');
+
+      let paymentLine = 'Metode: Cash / Transfer';
+      let closingLine = 'Setelah transfer dilakukan dan bukti pembayaran dikirimkan, pesanan akan segera kami siapkan. Terima kasih 🙏';
+      if (isTop) {
+        const baseRaw = delivDateRaw || poDateRaw || getTodayISO();
+        const baseLabel = delivDateRaw ? 'tgl kirim' : 'tgl PO';
+        const baseIso = normalizePoDateInputVal(baseRaw);
+        const dueDateObj = new Date(baseIso + 'T00:00:00');
+        let dueDisp = '';
+        if (!isNaN(dueDateObj.getTime())) {
+          dueDateObj.setDate(dueDateObj.getDate() + topDays);
+          const dueIso = `${dueDateObj.getFullYear()}-${String(dueDateObj.getMonth() + 1).padStart(2, '0')}-${String(dueDateObj.getDate()).padStart(2, '0')}`;
+          dueDisp = formatPoDateDisplay(dueIso);
+        }
+        const dueSuffix = dueDisp ? ` (Jatuh tempo: *${dueDisp}*, dihitung dari ${baseLabel})` : '';
+        if (isHalfTop) {
+          paymentLine = `Metode: 50% DP + 50% TOP ${topDays} hari${dueSuffix}`;
+          closingLine = 'Setelah DP 50% ditransfer dan bukti pembayaran dikirimkan, pesanan akan segera kami siapkan. Terima kasih 🙏';
+        } else {
+          paymentLine = `Metode: TOP ${topDays} hari${dueSuffix}`;
+          closingLine = 'Mohon konfirmasi PO ini agar pesanan dapat segera kami siapkan. Terima kasih 🙏';
+        }
+      }
+
       const calc = calculatePoTotals();
       let estCbm = 0, estKg = 0;
-      poItems.forEach(it => {
+      const itemLines = poItems.map(it => {
+        const qty = Number(it.qty) || 0;
+        const unitPrice = Number(it.unitPrice) || 0;
+        const lineTotal = qty * unitPrice;
         const m = skuMaster.find(s => s.sku.toUpperCase() === String(it.sku || '').toUpperCase());
         if (m) {
-          estCbm += ((m.p * m.l * m.t) / 1000000) * (Number(it.qty) || 0);
-          estKg += m.kg * (Number(it.qty) || 0);
+          estCbm += ((m.p * m.l * m.t) / 1000000) * qty;
+          estKg += m.kg * qty;
         }
+        return `• ${it.sku} — ${qty} pcs (Rp ${lineTotal.toLocaleString('id-ID')})`;
       });
+
       const lines = [
         `*RINGKASAN PURCHASE ORDER HOMEDOKI*`,
         `Tanggal: ${dateVal}`,
         `Customer: *${custVal}*`,
         `ERP No: ${erpVal}`,
+        ``,
+        `*Rincian Item:*`,
+        ...itemLines,
+        ``,
         `Total Item: ${poItems.length} SKU (${calc.totalQty} pcs)`,
         estCbm > 0 ? `Estimasi Kubikasi: ${estCbm.toFixed(2)} m³ | ${estKg.toFixed(1)} kg` : null,
         `Subtotal: Rp ${calc.subTotal.toLocaleString('id-ID')}`,
@@ -3196,11 +3236,14 @@
         calc.deliveryFee > 0 ? `Delivery Fee: Rp ${calc.deliveryFee.toLocaleString('id-ID')}` : null,
         `*Grand Total: Rp ${calc.grandTotal.toLocaleString('id-ID')}*`,
         ``,
-        `Pembayaran Non-PKP:`,
+        `*Pembayaran Non-PKP:*`,
+        paymentLine,
         `Bank BCA KCP Green Village`,
         `No. Rek: *6565482291*`,
-        `An: *ZIQIAO XU*`
-      ].filter(Boolean).join('\n');
+        `An: *ZIQIAO XU*`,
+        ``,
+        closingLine
+      ].filter(x => x !== null && x !== undefined).join('\n');
       navigator.clipboard.writeText(lines).then(() => showToast('Ringkasan PO disalin ke clipboard untuk WA!'));
     }
 
