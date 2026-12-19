@@ -155,6 +155,10 @@
     main .odoo-btn-teal,
     main button[onclick*="saveCurrentPo"],
     main button[onclick*="addQuickSkuToCbm"],
+    main button[onclick*="addQuickSkuToPo"],
+    [id$="-modal"] button[onclick*="addQuickSkuToPo"],
+    [id$="-modal"] button[onclick*="addQuickSkuToCbm"],
+    [id$="-modal"] button[onclick*="applyPoInfoBigModal"],
     main button[onclick*="copyQuickSkuInfoToWa"] {
       background-color: #2C3034 !important;
       border-color: #2C3034 !important;
@@ -486,6 +490,7 @@
         <div id="quick-sku-action-wrap" class="hidden flex flex-wrap items-center gap-1.5">
           <button type="button" id="btn-copy-quick-sku" onclick="copyQuickSkuInfoToWa()" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg cursor-pointer">💬 Salin WA</button>
           <button type="button" onclick="addQuickSkuToCbm()" class="px-3 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-lg cursor-pointer">➕ Semua ke CBM</button>
+          <button type="button" onclick="addQuickSkuToPo()" class="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg cursor-pointer">📄 Semua ke PO Manual</button>
           <button type="button" onclick="clearQuickSkuList()" class="px-2.5 py-2 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold rounded-lg cursor-pointer">Reset</button>
         </div>
         <button type="button" onclick="closeQuickSkuModal()" class="ml-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg cursor-pointer">Tutup</button>
@@ -1473,6 +1478,7 @@
             <h2 class="text-xs font-extrabold tracking-wider uppercase text-slate-800">2. INFORMASI PO, DISKON & VAT</h2>
             <button type="button" onclick="resetPoFormInputs()" title="Bersihkan isian PO untuk order baru" class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold rounded border border-slate-200 cursor-pointer">🧹 Reset Form</button>
           </div>
+          <button type="button" onclick="openPoInfoBigModal()" class="w-full py-2 px-3 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg cursor-pointer">📝 Edit Payment, No. SO &amp; Tanggal (Popup Besar)</button>
           
           <div class="grid grid-cols-2 gap-2">
             <div>
@@ -6490,6 +6496,80 @@ function doPost(e) {
       showToast(`✅ ${quickSkuItems.length} SKU (${totalAdded} pcs) ditambahkan ke CBM${qCust ? ' untuk ' + qCust : ''}!`);
     }
 
+    function addQuickSkuToPo() {
+      if (quickSkuItems.length === 0) return;
+      const qCust = (document.getElementById('quick-sku-customer-input')?.value || '').trim();
+      if (qCust) {
+        const poCustEl = document.getElementById('po-customer-input');
+        if (poCustEl) poCustEl.value = qCust;
+        if (typeof syncCustomerAndSoFields === 'function') syncCustomerAndSoFields('po');
+      }
+      const tier = document.getElementById('po-price-tier')?.value || document.getElementById('cbm-price-tier')?.value || 'sby';
+      let totalAdded = 0;
+      quickSkuItems.forEach(qIt => {
+        const qty = parseFloat(qIt.qty) || 1;
+        const sku = qIt.sku.toUpperCase();
+        const pData = getPoItemDataForSku(sku, tier);
+        const uPrice = pData ? (pData.price || 0) : 0;
+        const uImg = pData ? (pData.image || '') : '';
+        const existing = poItems.find(it => String(it.sku || '').toUpperCase() === sku);
+        if (existing) {
+          existing.qty = (Number(existing.qty) || 0) + qty;
+          if (uPrice > 0) existing.unitPrice = uPrice;
+          if (uImg && !existing.image) existing.image = uImg;
+        } else {
+          poItems.push({ sku, qty, unitPrice: uPrice, image: uImg });
+        }
+        totalAdded += qty;
+      });
+      savePoItems();
+      try { renderPoTable(); } catch (e) {}
+      closeQuickSkuModal();
+      switchTab('po');
+      showToast(`✅ ${quickSkuItems.length} SKU (${totalAdded} pcs) ditambahkan ke Manual PO${qCust ? ' untuk ' + qCust : ''}!`);
+    }
+
+    function openPoInfoBigModal() {
+      document.getElementById('big-po-customer').value = document.getElementById('po-customer-input')?.value || '';
+      document.getElementById('big-po-date').value = document.getElementById('po-date-input')?.value || getTodayISO();
+      document.getElementById('big-po-deliv').value = document.getElementById('po-delivery-date')?.value || '';
+      document.getElementById('big-po-erp').value = document.getElementById('po-erp-input')?.value || '';
+      document.getElementById('big-po-status').value = document.getElementById('po-payment-status')?.value || 'Paid';
+      document.getElementById('big-po-dist').value = document.getElementById('po-dist-type')?.value || 'Existing Distributor';
+      document.getElementById('big-po-method').value = document.getElementById('po-payment-method')?.value || 'cash';
+      document.getElementById('big-po-topdays').value = document.getElementById('po-top-days')?.value || 30;
+      document.getElementById('po-info-big-modal').classList.remove('hidden');
+    }
+
+    function closePoInfoBigModal() {
+      document.getElementById('po-info-big-modal').classList.add('hidden');
+    }
+
+    function applyPoInfoBigModal() {
+      const custEl = document.getElementById('po-customer-input');
+      const dateEl = document.getElementById('po-date-input');
+      const delivEl = document.getElementById('po-delivery-date');
+      const erpEl = document.getElementById('po-erp-input');
+      const statusEl = document.getElementById('po-payment-status');
+      const distEl = document.getElementById('po-dist-type');
+      const methodEl = document.getElementById('po-payment-method');
+      const topEl = document.getElementById('po-top-days');
+
+      if (custEl) custEl.value = document.getElementById('big-po-customer').value.trim();
+      if (dateEl) dateEl.value = document.getElementById('big-po-date').value;
+      if (delivEl) delivEl.value = document.getElementById('big-po-deliv').value;
+      if (erpEl) erpEl.value = document.getElementById('big-po-erp').value.trim();
+      if (statusEl) statusEl.value = document.getElementById('big-po-status').value;
+      if (distEl) distEl.value = document.getElementById('big-po-dist').value;
+      if (methodEl) methodEl.value = document.getElementById('big-po-method').value;
+      if (topEl) topEl.value = Math.max(1, parseInt(document.getElementById('big-po-topdays').value || '30', 10) || 30);
+
+      if (typeof syncCustomerAndSoFields === 'function') syncCustomerAndSoFields('po');
+      try { renderPoTable(); } catch (e) {}
+      closePoInfoBigModal();
+      showToast('✓ Info PO diperbarui & disinkronkan!');
+    }
+
     async function syncAllGoogleSheets() {
       const btn = document.getElementById('btn-sync-all-gsheet');
       if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span><span>Sync...</span>'; }
@@ -9734,6 +9814,79 @@ Isi lama tab "Stock" akan diganti dengan data terbaru ini.`)) return;
       </div>
       <div class="flex justify-end pt-1">
         <button type="button" onclick="closeReadyToPoChoiceModal()" class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
+      </div>
+    </div>
+  </div>
+  <!-- MODAL POPUP BESAR: EDIT INFO PO (CUSTOMER, NO SO, TANGGAL, PAYMENT) -->
+  <div id="po-info-big-modal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between border-b border-slate-200 pb-3">
+        <div>
+          <h3 class="font-extrabold text-slate-900 text-base">📝 Input Info PO (Tampilan Besar)</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Ubah Customer, No. SO, Tanggal, &amp; Payment dengan lebih nyaman</p>
+        </div>
+        <button type="button" onclick="closePoInfoBigModal()" class="text-slate-400 hover:text-slate-800 font-bold text-base px-2 cursor-pointer">✕</button>
+      </div>
+
+      <div class="space-y-3.5 text-sm">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Customer Name / Toko:</label>
+          <input id="big-po-customer" type="text" placeholder="Contoh: SL-ATLT / Atlanta Furnitur" class="w-full text-sm px-3.5 py-2.5 border border-slate-300 rounded-xl font-semibold" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">PO Date:</label>
+            <input id="big-po-date" type="date" class="w-full text-sm px-3 py-2.5 border border-slate-300 rounded-xl font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Delivery Date:</label>
+            <input id="big-po-deliv" type="date" class="w-full text-sm px-3 py-2.5 border border-slate-300 rounded-xl font-semibold" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">No. SO / ERP Number:</label>
+          <input id="big-po-erp" type="text" placeholder="SO2026..." class="w-full text-sm px-3.5 py-2.5 border border-slate-300 rounded-xl font-semibold" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Status di Aplikasi:</label>
+            <select id="big-po-status" class="w-full text-sm px-3 py-2.5 border border-slate-300 rounded-xl font-semibold bg-white">
+              <option value="Paid">✅ Paid</option>
+              <option value="Unpaid">⏳ Unpaid</option>
+              <option value="TOP">📅 TOP</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Tipe Distributor (GSheet):</label>
+            <select id="big-po-dist" class="w-full text-sm px-3 py-2.5 border border-slate-300 rounded-xl font-semibold bg-white">
+              <option value="Existing Distributor">Existing Distributor</option>
+              <option value="New Distributor">New Distributor</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Metode Payment (GSheet):</label>
+            <select id="big-po-method" class="w-full text-sm px-3 py-2.5 border border-slate-300 rounded-xl font-semibold bg-white">
+              <option value="cash">cash</option>
+              <option value="50%TOP">50%TOP</option>
+              <option value="TOP 30days">TOP 30days</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Hari TOP (Default 30):</label>
+            <input id="big-po-topdays" type="number" min="1" value="30" class="w-full text-sm px-3 py-2.5 border border-slate-300 rounded-xl font-semibold" />
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+        <button type="button" onclick="closePoInfoBigModal()" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
+        <button type="button" onclick="applyPoInfoBigModal()" class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer">✓ Terapkan ke PO</button>
       </div>
     </div>
   </div>
