@@ -1209,9 +1209,24 @@
           <p class="text-[10px] text-slate-500 leading-tight">Nama ini akan tercantum di bagian atas file PDF & Excel.</p>
         </div>
 
-        <!-- 1. UPLOAD INCOMING STOCK -->
+        <!-- 1. UPLOAD STOK WAREHOUSE (PUSH KE GSHEET) -->
         <div class="card-panel p-4 sm:p-5 space-y-3">
-          <h2 class="text-xs font-extrabold tracking-wider uppercase text-slate-800">1. UPLOAD INCOMING STOCK</h2>
+          <h2 class="text-xs font-extrabold tracking-wider uppercase text-slate-800">1. UPLOAD STOK WAREHOUSE</h2>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">File Excel Stok Gudang (.xlsx / .csv):</label>
+            <input id="wh-stock-file-input" type="file" accept=".xlsx,.xls,.csv" onchange="handleWarehouseStockUpload(event)"
+              class="block w-full text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-white border border-slate-200 rounded-lg p-1 cursor-pointer" />
+            <p id="wh-stock-file-status" class="text-[10px] text-slate-500 mt-1.5 leading-tight">Template 3 kolom ERP: <b>sku | warehouse | qty</b> (Jakarta / Surabaya / MKS_Store WH).</p>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="pushWarehouseStockToGsheet()" class="flex-1 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-bold rounded-lg cursor-pointer">⬆️ Push ke GSheet</button>
+            <button type="button" onclick="syncWarehouseStockFromGsheet(false)" class="flex-1 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-bold rounded-lg cursor-pointer">🔄 Sync GSheet</button>
+          </div>
+        </div>
+
+        <!-- 2. UPLOAD INCOMING STOCK -->
+        <div class="card-panel p-4 sm:p-5 space-y-3">
+          <h2 class="text-xs font-extrabold tracking-wider uppercase text-slate-800">2. UPLOAD INCOMING STOCK</h2>
           <div>
             <label class="block text-[11px] font-semibold text-slate-600 mb-1">File Excel Incoming Stock (.xlsx):</label>
             <input id="incoming-file-input" type="file" accept=".xlsx,.xls,.csv" onchange="handleIncomingFileUpload(event)"
@@ -1228,10 +1243,10 @@
           </div>
         </div>
 
-        <!-- 2. FILTER & PENCARIAN -->
+        <!-- 3. FILTER & PENCARIAN -->
         <div class="card-panel p-4 sm:p-5 space-y-3">
           <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-extrabold tracking-wider uppercase text-slate-800">2. FILTER & PENCARIAN</h2>
+            <h2 class="text-xs font-extrabold tracking-wider uppercase text-slate-800">3. FILTER & PENCARIAN</h2>
             <button type="button" id="btn-clear-order" onclick="clearMyOrder()" class="hidden px-2 py-0.5 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold rounded cursor-pointer">✕ Lepas Filter Order</button>
           </div>
           <p id="my-order-status" class="hidden text-[10px] text-orange-800 bg-orange-50 px-2.5 py-1.5 rounded-lg border border-orange-200 font-semibold"></p>
@@ -3220,6 +3235,14 @@ function doGet(e) {
   try {
     var action = (e && e.parameter && e.parameter.action) || '';
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (action === 'get_warehouse_stock') {
+      var wsh = ss.getSheetByName('Stock');
+      if (!wsh || wsh.getLastRow() < 2) {
+        return ContentService.createTextOutput(JSON.stringify({ ok: true, rows: [] })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var wRows = wsh.getRange(2, 1, wsh.getLastRow() - 1, 3).getValues();
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, rows: wRows })).setMimeType(ContentService.MimeType.JSON);
+    }
     if (action === 'get_incoming_stock') {
       var ish = ss.getSheetByName('Incoming Stock');
       if (!ish || ish.getLastRow() < 2) {
@@ -3429,6 +3452,24 @@ function doPost(e) {
         ishB.getRange(2, 1, incMatrix.length, incMatrix[0].length).setValues(incMatrix);
       }
       return ContentService.createTextOutput(JSON.stringify({ ok: true, count: incList.length })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 11. BULK SYNC STOK WAREHOUSE KE TAB "Stock" (sku | warehouse | qty)
+    if (data.action === 'bulk_sync_warehouse_stock') {
+      var wshB = ss.getSheetByName('Stock');
+      if (!wshB) {
+        wshB = ss.insertSheet('Stock');
+        wshB.appendRow(['sku', 'warehouse', 'qty']);
+      }
+      if (wshB.getLastRow() >= 2) {
+        wshB.deleteRows(2, wshB.getLastRow() - 1);
+      }
+      var whRows = Array.isArray(data.rows) ? data.rows : [];
+      if (whRows.length > 0) {
+        wshB.getRange(1, 1, 1, 3).setValues([['sku', 'warehouse', 'qty']]);
+        wshB.getRange(2, 1, whRows.length, 3).setValues(whRows);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, count: whRows.length })).setMimeType(ContentService.MimeType.JSON);
     }
 
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Action tidak dikenali' })).setMimeType(ContentService.MimeType.JSON);
@@ -6456,6 +6497,7 @@ function doPost(e) {
         await syncFromGoogleSheet();
         await syncPoArchiveFromGsheet(true);
         await syncIncomingStockFromGsheet(true);
+        await syncWarehouseStockFromGsheet(true);
       } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = '<span>🔄</span><span>Sync All</span>'; }
       }
@@ -7303,11 +7345,77 @@ function doPost(e) {
       }
     }
 
-    function updateWarehouseStockUIState(fileName = '') {}
+    function updateWarehouseStockUIState(fileName = '') {
+      const status = document.getElementById('wh-stock-file-status');
+      if (!status) return;
+      const count = Object.keys(warehouseStockMap || {}).length;
+      if (count > 0) {
+        status.innerHTML = `<span class="text-slate-800 font-bold">✓ Aktif (${count.toLocaleString('id-ID')} SKU Stok)</span>${fileName ? ' • ' + escapeHtml(fileName) : ''}`;
+      } else {
+        status.innerHTML = 'Template 3 kolom ERP: <b>sku | warehouse | qty</b> (Jakarta / Surabaya / MKS_Store WH).';
+      }
+    }
+
+    async function pushWarehouseStockToGsheet() {
+      const url = (document.getElementById('gsheet-webapp-url')?.value || localStorage.getItem('hd_gsheet_webapp_url_v1') || '').trim();
+      if (!url) {
+        alert('URL Web App Google Apps Script belum diisi. Isi dulu di Tab CRM → Pengaturan Sync GSheet.');
+        return;
+      }
+      const entries = Object.keys(warehouseStockMap || {});
+      if (entries.length === 0) {
+        alert('Data Stok Warehouse masih kosong. Upload file Excel stok gudang dulu.');
+        return;
+      }
+      const rows = [];
+      entries.forEach(sku => {
+        const w = warehouseStockMap[sku] || {};
+        if ((Number(w.jkt) || 0) !== 0) rows.push([sku, 'Jakarta warehouse', Number(w.jkt) || 0]);
+        if ((Number(w.sby) || 0) !== 0) rows.push([sku, 'surabaya warehouse', Number(w.sby) || 0]);
+        if ((Number(w.mks) || 0) !== 0) rows.push([sku, 'MKS_Store WH', Number(w.mks) || 0]);
+      });
+      if (!confirm(`Kirim ${entries.length.toLocaleString('id-ID')} SKU (${rows.length.toLocaleString('id-ID')} baris) ke tab "Stock" di Google Sheet?
+
+Isi lama tab "Stock" akan diganti dengan data terbaru ini.`)) return;
+      try {
+        await sendPayloadToGsheetWebApp({ action: 'bulk_sync_warehouse_stock', rows });
+        showToast(`✅ ${entries.length.toLocaleString('id-ID')} SKU Stok Warehouse dikirim ke GSheet (tab Stock)!`);
+      } catch (err) {
+        showToast('⚠️ Gagal mengirim Stok Warehouse ke GSheet.');
+      }
+    }
+
+    async function syncWarehouseStockFromGsheet(silent = false) {
+      const url = (document.getElementById('gsheet-webapp-url')?.value || localStorage.getItem('hd_gsheet_webapp_url_v1') || '').trim();
+      if (!url) {
+        if (!silent) alert('URL Web App Google Apps Script belum diisi. Isi dulu di Tab CRM → Pengaturan Sync GSheet.');
+        return false;
+      }
+      try {
+        const sep = url.includes('?') ? '&' : '?';
+        const resp = await fetch(`${url}${sep}action=get_warehouse_stock&t=${Date.now()}`, { method: 'GET', redirect: 'follow' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (!data || !data.ok || !Array.isArray(data.rows)) {
+          throw new Error((data && data.error) || 'Format respons tidak valid');
+        }
+        if (silent && data.rows.length === 0 && Object.keys(warehouseStockMap || {}).length > 0) {
+          return false;
+        }
+        const matrix = [['sku', 'warehouse', 'qty'], ...data.rows];
+        parseWarehouseStockMatrix(matrix, 'Google Sheet Stock');
+        if (!silent) showToast(`✅ Stok Warehouse disinkronkan dari GSheet (${Object.keys(warehouseStockMap).length.toLocaleString('id-ID')} SKU)!`);
+        return true;
+      } catch (err) {
+        console.warn('syncWarehouseStockFromGsheet:', err);
+        if (!silent) showToast('⚠️ Gagal menarik Stok Warehouse dari GSheet. Pastikan Apps Script sudah di-deploy ulang.');
+        return false;
+      }
+    }
 
     function clearWarehouseStock() {
       warehouseStockMap = {};
-      document.getElementById('wh-stock-file-input').value = '';
+      const _whi = document.getElementById('wh-stock-file-input'); if (_whi) _whi.value = '';
       localStorage.removeItem('hd_warehouse_stock_v1');
       syncFieldToCloud({ warehouseStockMap: {} });
       updateWarehouseStockUIState();
