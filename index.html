@@ -465,6 +465,7 @@
           <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Nama Customer (Opsional — ikut tersinkron ke CBM &amp; PO):</label>
           <input id="quick-sku-customer-input" list="quick-sku-customer-datalist" type="text" oninput="onQuickSkuCustomerInput(this.value)" onchange="onQuickSkuCustomerInput(this.value)" placeholder="Ketik atau pilih dari Database CRM (misal: SL-ATLT / Atlanta Furnitur)" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl bg-slate-50 focus:bg-white font-semibold" />
           <div id="quick-sku-customer-status" class="mt-1 text-[10px] text-slate-400"></div>
+          <div id="quick-sku-merchant-box" class="hidden mt-1"></div>
           <datalist id="quick-sku-customer-datalist"></datalist>
         </div>
         <div class="sm:col-span-2">
@@ -874,6 +875,7 @@
               <option value="">-- Pilih dari Database Customer --</option>
             </select>
           </div>
+          <div id="cbm-merchant-code-box" class="hidden"></div>
 
           <div class="grid grid-cols-2 gap-2">
             <div>
@@ -1532,6 +1534,7 @@
           <div>
             <label class="block text-[11px] font-semibold text-slate-600 mb-1">Customer Name / Toko:</label>
             <input id="po-customer-input" type="text" placeholder="Contoh: SL-SRHB / Grand Toserba" oninput="syncCustomerAndSoFields('po'); renderPoTable()" class="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg font-semibold" />
+            <div id="po-merchant-code-box" class="hidden mt-1.5"></div>
           </div>
 
           <div>
@@ -2827,7 +2830,7 @@
         };
         setTimeout(tryAutoSync, 500);
       }
-      setTimeout(() => { syncPoArchiveFromGsheet(true); syncIncomingStockFromGsheet(true); }, 1200);
+      setTimeout(() => { syncPoArchiveFromGsheet(true); syncIncomingStockFromGsheet(true); syncMerchantCodesFromGsheet(true); renderAllMerchantCodeBoxes(); }, 1200);
     }
 
     // --- LOGIC TAB 4: PO MANUAL ---
@@ -3241,6 +3244,20 @@ function doGet(e) {
   try {
     var action = (e && e.parameter && e.parameter.action) || '';
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (action === 'get_merchant_codes') {
+      var msh = ss.getSheetByName('Merchant Code');
+      if (!msh || msh.getLastRow() < 2) {
+        return ContentService.createTextOutput(JSON.stringify({ ok: true, records: [] })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var mRows = msh.getRange(2, 1, msh.getLastRow() - 1, 2).getValues();
+      var mList = [];
+      for (var mi = 0; mi < mRows.length; mi++) {
+        var mn = String(mRows[mi][0] || '').trim();
+        var mc = String(mRows[mi][1] || '').trim();
+        if (mn && mc) mList.push({ name: mn, code: mc });
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, records: mList })).setMimeType(ContentService.MimeType.JSON);
+    }
     if (action === 'get_warehouse_stock') {
       var wsh = ss.getSheetByName('Stock');
       if (!wsh || wsh.getLastRow() < 2) {
@@ -4875,6 +4892,7 @@ function doPost(e) {
       if (incCustEl) incCustEl.value = fullLabel;
       const poCustEl = document.getElementById('po-customer-input');
       if (poCustEl) poCustEl.value = fullLabel;
+      try { renderAllMerchantCodeBoxes(); } catch (e) {}
 
       const targetTier = (region === 'SL' || region === 'K') ? 'mks' : 'sby';
       const cbmTierEl = document.getElementById('cbm-price-tier');
@@ -6181,6 +6199,160 @@ function doPost(e) {
     let lastQuickSkuSummaryText = '';
     let lastQuickSkuCode = '';
 
+    // =========================================================================
+    // MERCHANT CODE AUTO-LOOKUP (TAB "Merchant Code" gid=408378024)
+    // =========================================================================
+    let merchantCodeList = (() => {
+      try { return JSON.parse(localStorage.getItem('hd_merchant_codes_v1') || '[]') || []; } catch (e) { return []; }
+    })();
+    const MERCHANT_SHEET_ID = '1Nr0zWRaPwAGRYL0EwL-2XwPS0n-BqRFAAmkbUYjsv9o';
+    const MERCHANT_SHEET_GID = '408378024';
+
+    function normMerchantKey_(s) {
+      return String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+    }
+
+    function parseMerchantCsv_(csvText) {
+      const lines = String(csvText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const out = [];
+      for (let i = 1; i < lines.length; i++) {
+        // Basic CSV split respecting quoted fields
+        const cols = [];
+        let cur = '', inQ = false;
+        for (let c = 0; c < lines[i].length; c++) {
+          const ch = lines[i][c];
+          if (ch === '"') { inQ = !inQ; continue; }
+          if (ch === ',' && !inQ) { cols.push(cur.trim()); cur = ''; continue; }
+          cur += ch;
+        }
+        cols.push(cur.trim());
+        const name = (cols[0] || '').trim();
+        const code = (cols[1] || '').trim();
+        if (name && code) out.push({ name, code });
+      }
+      return out;
+    }
+
+    async function syncMerchantCodesFromGsheet(silent = true) {
+      const url = (document.getElementById('gsheet-webapp-url')?.value || localStorage.getItem('hd_gsheet_webapp_url_v1') || '').trim();
+      let list = [];
+
+      // Primary: Apps Script doGet?action=get_merchant_codes
+      if (url) {
+        try {
+          const sep = url.includes('?') ? '&' : '?';
+          const resp = await fetch(`${url}${sep}action=get_merchant_codes&t=${Date.now()}`, { method: 'GET', redirect: 'follow' });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data && data.ok && Array.isArray(data.records) && data.records.length > 0) {
+              list = data.records;
+            }
+          }
+        } catch (e) {}
+      }
+
+      // Fallback: Direct Google Sheet CSV export (works even before Apps Script re-deploy)
+      if (list.length === 0) {
+        try {
+          const csvUrl = `https://docs.google.com/spreadsheets/d/${MERCHANT_SHEET_ID}/gviz/tq?tqx=out:csv&gid=${MERCHANT_SHEET_GID}&t=${Date.now()}`;
+          const resp2 = await fetch(csvUrl);
+          if (resp2.ok) {
+            const txt = await resp2.text();
+            const parsed = parseMerchantCsv_(txt);
+            if (parsed.length > 0) list = parsed;
+          }
+        } catch (e) {}
+      }
+
+      if (list.length > 0) {
+        merchantCodeList = list;
+        safeLocalStorageSet('hd_merchant_codes_v1', JSON.stringify(merchantCodeList));
+        renderAllMerchantCodeBoxes();
+        if (!silent) showToast(`✅ ${merchantCodeList.length} Merchant Code disinkronkan dari GSheet!`);
+        return true;
+      }
+      return false;
+    }
+
+    function findMerchantCodesForCustomer(rawCustomer) {
+      const raw = String(rawCustomer || '').trim();
+      if (!raw || !Array.isArray(merchantCodeList) || merchantCodeList.length === 0) return [];
+      const parts = raw.split('/').map(p => p.trim()).filter(Boolean);
+      const codePart = parts[0] || raw;
+      const storePart = parts[1] || '';
+
+      const nFull = normMerchantKey_(raw);
+      const nCode = normMerchantKey_(codePart);
+      const nStore = normMerchantKey_(storePart);
+
+      const exact = [];
+      const partial = [];
+      merchantCodeList.forEach(item => {
+        const nName = normMerchantKey_(item.name);
+        const nNameNoParen = normMerchantKey_(String(item.name || '').replace(/\(.*?\)/g, ''));
+        if (!nName) return;
+        if ((nCode && (nName === nCode || nNameNoParen === nCode)) || (nFull && nName === nFull)) {
+          exact.push(item);
+        } else if (
+          (nCode && nCode.length >= 4 && (nName.includes(nCode) || nNameNoParen.includes(nCode))) ||
+          (nStore && nStore.length >= 5 && nName.includes(nStore))
+        ) {
+          partial.push(item);
+        }
+      });
+
+      const merged = exact.length > 0 ? exact : partial;
+      const seen = new Set();
+      return merged.filter(x => {
+        const k = `${x.name}|${x.code}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      }).slice(0, 4);
+    }
+
+    function copyMerchantCode(code) {
+      if (!code) return;
+      navigator.clipboard.writeText(code).then(() => {
+        showToast(`📋 Merchant Code disalin: ${code}`);
+      }).catch(() => {
+        prompt('Salin Merchant Code:', code);
+      });
+    }
+
+    function renderMerchantCodeBoxForEl(elId, customerStr) {
+      const box = document.getElementById(elId);
+      if (!box) return;
+      const matches = findMerchantCodesForCustomer(customerStr);
+      if (!customerStr || matches.length === 0) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      const pills = matches.map(m =>
+        `<button type="button" onclick="copyMerchantCode('${escapeHtml(m.code)}')" title="Klik untuk copy ${escapeHtml(m.code)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[10px] font-bold text-slate-800 cursor-pointer">
+          <span>${escapeHtml(m.name)}:</span>
+          <span class="font-mono text-slate-900">${escapeHtml(m.code)}</span>
+          <span>📋</span>
+        </button>`
+      ).join(' ');
+      box.className = 'mt-1.5 flex flex-wrap items-center gap-1.5';
+      box.innerHTML = `${pills} <a href="https://homedoki.qianyibuy.com/views/login" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-bold">🔗 Login B2B</a>`;
+    }
+
+    function renderAllMerchantCodeBoxes() {
+      const cbmVal = document.getElementById('inv-customer-name')?.value || '';
+      const poVal = document.getElementById('po-customer-input')?.value || '';
+      const qVal = document.getElementById('quick-sku-customer-input')?.value || '';
+      const bigVal = document.getElementById('big-po-customer')?.value || '';
+      renderMerchantCodeBoxForEl('cbm-merchant-code-box', cbmVal || poVal);
+      renderMerchantCodeBoxForEl('po-merchant-code-box', poVal || cbmVal);
+      renderMerchantCodeBoxForEl('quick-sku-merchant-box', qVal);
+      if (document.getElementById('po-info-big-modal') && !document.getElementById('po-info-big-modal').classList.contains('hidden')) {
+        renderMerchantCodeBoxForEl('big-po-merchant-box', bigVal);
+      }
+    }
+
     function syncCustomerAndSoFields(source) {
       const invCustEl = document.getElementById('inv-customer-name');
       const invNoEl = document.getElementById('inv-number');
@@ -6202,6 +6374,7 @@ function doPost(e) {
         if (invNoEl && invNoEl.value !== noVal) invNoEl.value = noVal;
         if (incCustEl && incCustEl.value !== custVal) incCustEl.value = custVal;
       }
+      try { renderAllMerchantCodeBoxes(); } catch (e) {}
       if (typeof saveFormDraft === 'function') {
         try { saveFormDraft(); } catch (e) {}
       }
@@ -6283,6 +6456,7 @@ function doPost(e) {
         statusEl.textContent = '';
       }
 
+      renderMerchantCodeBoxForEl('quick-sku-merchant-box', raw);
       if (quickSkuItems.length > 0) rebuildQuickSkuWaText_();
     }
 
@@ -6538,6 +6712,7 @@ function doPost(e) {
       document.getElementById('big-po-dist').value = document.getElementById('po-dist-type')?.value || 'Existing Distributor';
       document.getElementById('big-po-method').value = document.getElementById('po-payment-method')?.value || 'cash';
       document.getElementById('big-po-topdays').value = document.getElementById('po-top-days')?.value || 30;
+      renderMerchantCodeBoxForEl('big-po-merchant-box', document.getElementById('big-po-customer').value);
       document.getElementById('po-info-big-modal').classList.remove('hidden');
     }
 
@@ -6578,6 +6753,7 @@ function doPost(e) {
         await syncPoArchiveFromGsheet(true);
         await syncIncomingStockFromGsheet(true);
         await syncWarehouseStockFromGsheet(true);
+        await syncMerchantCodesFromGsheet(true);
       } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = '<span>🔄</span><span>Sync All</span>'; }
       }
@@ -9831,7 +10007,8 @@ Isi lama tab "Stock" akan diganti dengan data terbaru ini.`)) return;
       <div class="space-y-3.5 text-sm">
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">Customer Name / Toko:</label>
-          <input id="big-po-customer" type="text" placeholder="Contoh: SL-ATLT / Atlanta Furnitur" class="w-full text-sm px-3.5 py-2.5 border border-slate-300 rounded-xl font-semibold" />
+          <input id="big-po-customer" type="text" placeholder="Contoh: SL-ATLT / Atlanta Furnitur" oninput="renderMerchantCodeBoxForEl('big-po-merchant-box', this.value)" class="w-full text-sm px-3.5 py-2.5 border border-slate-300 rounded-xl font-semibold" />
+          <div id="big-po-merchant-box" class="hidden mt-1.5"></div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
